@@ -291,6 +291,8 @@ fork(void)
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
+  np->syscallmask = p->syscallmask;
+
   pid = np->pid;
 
   np->state = RUNNABLE;
@@ -693,3 +695,16 @@ procdump(void)
     printf("\n");
   }
 }
+
+void
+procnum(uint64 *dest) {
+  *dest = 0;
+  struct  proc *p;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    if(p->state != UNUSED) {
+      (*dest)++;
+    }
+  }
+  
+}
+
