@@ -121,6 +121,7 @@ panic(char *s)
   printf("panic: ");
   printf(s);
   printf("\n");
+  backtrace();
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;
@@ -131,4 +132,16 @@ printfinit(void)
 {
   initlock(&pr.lock, "pr");
   pr.locking = 1;
+}
+
+void            
+backtrace(void){
+  uint64 fq = r_fp();
+  while(fq  != PGROUNDDOWN(fq )) {
+    // 返回地址保存在-8偏移的位置
+    uint64 ret_addr  = *(uint64*)(fq - 8);
+    printf("%p\n", ret_addr);
+    // 前一个帧指针保存在-16偏移的位置
+    fq = *(uint64*)(fq - 16);
+  }
 }

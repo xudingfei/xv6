@@ -113,6 +113,18 @@ found:
     return 0;
   }
 
+  if((p->tf_backup = (struct trapframe *)kalloc()) == 0) {
+    kfree((void*)p->trapframe);
+    p->trapframe =0;
+    release(&p->lock);
+    return 0;
+  }
+
+  p->ticks = 0;
+  p->handler = 0;
+  p->ticks_pass = 0;
+  p->in_handler = 0;
+
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
   if(p->pagetable == 0){
@@ -141,6 +153,12 @@ freeproc(struct proc *p)
   p->trapframe = 0;
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
+
+  if (p->tf_backup) {
+    kfree((void*)p->tf_backup);
+  }
+  p->tf_backup =0;
+
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;

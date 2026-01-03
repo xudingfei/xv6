@@ -70,6 +70,7 @@ sys_sleep(void)
     sleep(&ticks, &tickslock);
   }
   release(&tickslock);
+  backtrace();
   return 0;
 }
 
@@ -94,4 +95,54 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_sigalarm(void)
+{
+  int ticks;
+  uint64 handler;
+
+  if(argint(0, &ticks) < 0 || argaddr(1, &handler) < 0) {
+    return -1;
+  }
+
+  struct proc *p = myproc();
+
+  acquire(&p->lock);
+  p->ticks = ticks;
+  p->handler = handler;
+  p->ticks_pass = 0;
+  p->in_handler = 0;
+  release(&p->lock);
+
+  return 0;
+}
+
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+
+  // 1. 检查有效性
+  if(p->tf_backup == 0) {
+    return -1;  // 没有备份的陷阱帧
+  }
+  
+  if(p->in_handler == 0) {
+    return -1;  // 不在处理函数中
+  }
+
+  // 2. 恢复陷阱帧（使用结构体赋值更安全）
+  *p->trapframe = *p->tf_backup;
+
+  // 3. 重置所有 alarm 相关状态
+  p->ticks_pass = 0;     // 必须重置，否则会立即再次触发
+  p->in_handler = 0;      // 清除处理中标志
+  
+  // 重要：不要释放 tf_backup 内存！
+  // 重要：不要设置 p->tf_backup = 0！
+  // 内存只在 freeproc 中释放
+
+  return 0;
 }
