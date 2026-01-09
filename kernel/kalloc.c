@@ -18,6 +18,10 @@ struct run {
   struct run *next;
 };
 
+
+struct spinlock cow_lock;
+int cow_count[PHYSTOP/PGSIZE];
+
 struct {
   struct spinlock lock;
   struct run *freelist;
@@ -26,8 +30,13 @@ struct {
 void
 kinit()
 {
+  for(int i = 0; i < PHYSTOP/PGSIZE; i++) {
+    cow_count[i] = 0;
+  }
   initlock(&kmem.lock, "kmem");
+  initlock(&cow_lock,"ref");
   freerange(end, (void*)PHYSTOP);
+
 }
 
 void
@@ -47,6 +56,13 @@ void
 kfree(void *pa)
 {
   struct run *r;
+  acquire(&cow_lock);
+  if(cow_count[(uint64)pa/PGSIZE] >= 2) {
+    cow_count[(uint64)pa/PGSIZE]--;
+    release(&cow_lock);
+    return;
+  }
+  release(&cow_lock);
 
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
@@ -76,7 +92,45 @@ kalloc(void)
     kmem.freelist = r->next;
   release(&kmem.lock);
 
+  acquire(&cow_lock);
+  cow_count[(uint64)r / PGSIZE] = 1;
+  release(&cow_lock);
+
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
 }
+
+/*
+int 
+cow_handler(pagetable_t pagetable, uint64 va) {
+  if (va >= MAXVA) {
+    return -1;
+  }
+
+  pte_t* pte = walk(pagetable, va, 0);
+
+  if (pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0 || (*pte & PTE_COW) == 0) {
+    return -1;
+  }
+
+  uint64 pa = PTE2PA(*pte);
+
+  uint64 ka = (uint64)kalloc();
+
+  if (ka == 0) {
+    return -1;
+  } else {
+    memmove((char*)ka, (char*)pa, PGSIZE);                                                            
+
+    uint64 flags = GET_PTE_COW(*pte);
+
+    *pte = PA2PTE(ka) | flags | PTE_W;
+
+    *pte &= (~PTE_COW);
+
+    kfree((void*)pa);
+
+    return 0;
+  }
+} */

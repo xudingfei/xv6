@@ -5,6 +5,8 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
+#include "spinlock.h"
+
 
 /*
  * the kernel's page table.
@@ -14,6 +16,9 @@ pagetable_t kernel_pagetable;
 extern char etext[];  // kernel.ld sets this to end of kernel code.
 
 extern char trampoline[]; // trampoline.S
+
+extern int cow_count[]; // kalloc.c
+extern struct spinlock cow_lock;
 
 /*
  * create a direct-map page table for the kernel.
@@ -311,7 +316,7 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
+//  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
@@ -319,18 +324,29 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     if((*pte & PTE_V) == 0)
       panic("uvmcopy: page not present");
     pa = PTE2PA(*pte);
+
+    acquire(&cow_lock);
+    cow_count[pa /PGSIZE] ++;
+    release(&cow_lock);
+
+    *pte = *pte & ~(PTE_W);
+    *pte = *pte | (PTE_COW);     
+
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
-    }
+
+
+//    if((mem = kalloc()) == 0)   取消申请新页面
+//      goto err;
+//    memmove(mem, (char*)pa, PGSIZE);
+    if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){
+//      kfree(mem);
+      goto err;   
+    }    
   }
   return 0;
 
  err:
+  printf("uvmcopy error");
   uvmunmap(new, 0, i / PGSIZE, 1);
   return -1;
 }
@@ -438,5 +454,39 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return 0;
   } else {
     return -1;
+  }
+}
+
+int 
+cow_handler(pagetable_t pagetable, uint64 va) {
+  if (va >= MAXVA) {
+    return -1;
+  }
+//  printf("copyout: pagetable=%p, dstva=%p\n", pagetable, va);
+
+  pte_t* pte = walk(pagetable, va, 0);
+
+  if (pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0 || (*pte & PTE_COW) == 0) {
+    return -1;
+  }
+
+  uint64 pa = PTE2PA(*pte);
+
+  uint64 ka = (uint64)kalloc();
+
+  if (ka == 0) {
+    return -1;
+  } else {
+    memmove((char*)ka, (char*)pa, PGSIZE);                                                            
+
+    uint64 flags = PTE_FLAGS(*pte);
+
+    *pte = PA2PTE(ka) | flags | PTE_W;
+
+    *pte &= (~PTE_COW);
+
+    kfree((void*)pa);
+
+    return 0;
   }
 }
